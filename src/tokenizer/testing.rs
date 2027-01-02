@@ -126,3 +126,94 @@ pub(crate) fn checkThroughOthers<const N: usize>(cases: [(&str, &str, &str, Toke
 }
 
 // =================================================================================================
+
+/// Код теста — байты из сырой строки: `code!(r#"..."#)`.
+///
+/// Сырая строка — код без `\n` внутри, как в парсере:
+/// ```ignore
+/// let buffer: Vec<u8> = code!(r#"
+///   a
+///     10
+///   type(a)
+/// "#);
+/// ```
+///
+/// Нормализация сырой строки:
+/// - первая пустая строка (сразу после `r#"`) — убирается;
+/// - общий отступ строк — срезается (минимальный отступ непустых строк);
+/// - пустые строки в конце — убираются.
+///
+/// Отступы относительно друг друга сохраняются, в остальном строки как есть.
+///
+/// Пробелы и переносы строк токенов не создают — порядок токенов не меняется.
+///
+macro_rules! code
+{
+  ($code:literal) =>
+  {{
+    $crate::tokenizer::testing::codeBytes($code)
+  }};
+}
+
+pub(crate) use code;
+
+/// Нормализация кода из сырой строки: отступ и пустые строки по краям.
+///
+/// - первая пустая строка (сразу после `r#"`) — убирается;
+/// - общий отступ строк — срезается (минимальный отступ непустых строк);
+/// - пустые строки в конце — убираются.
+///
+/// Отступы относительно друг друга сохраняются: вложенность кода не меняется.
+///
+fn codeString(code: &str) -> String
+{
+  // Первая строка сырой строки — пустая: `r#"` ⟶ перенос строки ⟶ код.
+  let text: &str =
+    match code.strip_prefix("\r\n")
+    {
+      Some(rest) => rest,
+      None => code.strip_prefix('\n').unwrap_or(code)
+    };
+
+  let lines: Vec<&str> = text.split('\n').collect();
+
+  // Общий отступ — минимальный отступ среди непустых строк.
+  let indent: usize = lines.iter()
+    .filter(|line: &&&str| !line.trim().is_empty())
+    .map(|line: &&str| indentOf(line))
+    .min()
+    .unwrap_or(0);
+
+  let mut result: Vec<String> = Vec::with_capacity(lines.len());
+
+  for line in lines
+  {
+    if line.trim().is_empty() {
+      result.push(String::new()); // Пустая строка — без отступа.
+    } else
+    {
+      result.push(line[indent..].trim_end().to_string());
+    }
+  }
+
+  // Пустые строки в конце — убираем.
+  while result.last().is_some_and(|line: &String| line.is_empty()) {
+    result.pop();
+  }
+
+  result.join("\n")
+}
+
+/// Отступ строки: пробелы и табы в начале.
+fn indentOf(line: &str) -> usize
+{
+  line.bytes().take_while(|byte: &u8| *byte == b' ' || *byte == b'\t').count()
+}
+
+/// Код теста — байты: `codeBytes` для `code!`.
+pub(crate) fn codeBytes(code: &str) -> Vec<u8>
+{
+  codeString(code).into_bytes()
+}
+
+// =================================================================================================

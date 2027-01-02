@@ -3,6 +3,7 @@ use crate::tokenizer::types::line::Line;
 use crate::tokenizer::types::token::Token;
 use crate::tokenizer::types::tokenType::TokenType;
 use crate::tokenizer::tokenizer::readTokens;
+use crate::tokenizer::testing::code;
 // =================================================================================================
 
 // todo desk
@@ -68,7 +69,13 @@ fn fullCommentLine() -> ()
 #[test]
 fn complexBlock() -> ()
 {
-  let buffer: Vec<u8> = b"a\n  10\ntype(a)\n# test comment\nmut(a)".to_vec();
+  let buffer: Vec<u8> = code!(r#"
+    a
+      10
+    type(a)
+    # test comment
+    mut(a)
+  "#);
   let result: Vec< Arc<RwLock<Line>> > = readTokens(&buffer, 0).0;
 
   //
