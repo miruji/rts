@@ -1,94 +1,80 @@
 use crate::tokenizer::tokenizer::readTokensSimple;
 use crate::tokenizer::types::line::Line;
+use crate::tokenizer::types::token::Token;
+use crate::tokenizer::types::tokenType::TokenType;
 use std::sync::{Arc, RwLock, RwLockReadGuard};
 // =================================================================================================
 
-/// Диагностика: как именно токенайзер разбирает многострочную структуру
-/// с FFI тегом: `[ffi] { ... }`.
-/// 
-/// Это нужно парсеру, чтобы понять, как подхватить структуру `{ ... }`
-/// после тега `[ffi]`.
+/// Токен тега: `SquareBracketBegin` с одной вложенной линией `[Word("ffi")]` —
+/// ровно то, что читает `tags.rs::isFfiTagToken`. todo rewrite desc
 #[test]
-fn multilineFfiBlock() -> ()
+fn tagToken() -> ()
 {
-  let mut buffer: Vec<u8> =
-    b"[ffi]\n{\n  lib: Pointer = importNative(\"./libhello.so\")\n  lib.hello(4)\n}\n".to_vec();
-  let lines: Vec<Arc<RwLock<Line>>> = readTokensSimple(&mut buffer);
-  //println!("total lines = {}", lines.len());
-  for (i, line) in lines.iter().enumerate()
-  {
-    let guard: RwLockReadGuard<Line> = line.read().unwrap();
-    let tokensStr: String = if let Some(token) = guard.tokens.as_ref()
-    {
-      token.iter()
-        .map(|tok| format!("{}", tok.getDataType().to_string()))
-        .collect::<Vec<_>>()
-        .join(",")
-    } else { "<None>".to_string() };
-    let innerStr: String = if let Some(inner) = guard.lines.as_ref()
-    {
-      let mut s: String = String::new();
-      for (j, il) in inner.iter().enumerate()
-      {
-        let ig: RwLockReadGuard<Line> = il.read().unwrap();
-        let it: String = if let Some(token) = ig.tokens.as_ref()
-        {
-          token.iter()
-            .map(|tok| format!("{}", tok.getDataType().to_string()))
-            .collect::<Vec<_>>()
-            .join(",")
-        } else { "<None>".to_string() };
-        s.push_str(&format!("  inner[{}] tokens=[{}]\n", j, it));
-      }
-      s
-    } else { "<None>".to_string() };
-    //println!("line[{}] tokens=[{}] has_lines={}\n{}", i, tokensStr, guard.lines.is_some(), innerStr);
-  }
+  let mut buffer: Vec<u8> = b"[ffi] test() { lib.hello(4) }\n".to_vec();
+  let lines: Vec< Arc<RwLock<Line>> > = readTokensSimple(&mut buffer);
+  assert_eq!(lines.len(), 1);
+
+  let lineGuard: RwLockReadGuard<Line> = lines[0].read().unwrap();
+  let tokens: &Vec<Token> = lineGuard.tokens.as_ref().expect("Токены линии");
+  assert_eq!(tokens.len(), 3, "тег, имя, параметры");
+
+  // Тег: одна вложенная линия с одним словом `ffi`.
+  assert_eq!(tokens[0].getDataType().to_string(), TokenType::SquareBracketBegin.to_string());
+  let tagLines: &Vec< Arc<RwLock<Line>> > = tokens[0].lines.as_ref().expect("Вложение тега");
+  assert_eq!(tagLines.len(), 1);
+  let tagGuard: RwLockReadGuard<Line> = tagLines[0].read().unwrap();
+  let tagTokens: &Vec<Token> = tagGuard.tokens.as_ref().expect("Токены тега");
+  assert_eq!(tagTokens.len(), 1);
+  assert_eq!(tagTokens[0].getDataType().to_string(), TokenType::Word.to_string());
+  assert_eq!(tagTokens[0].getData().toString().unwrap_or_default(), "ffi");
 }
 
-/// Однострочный анонимный `[ffi] { lib.hello(4) }` — для сравнения.
+// =================================================================================================
+
+/// `[ffi] name() { ... }` в одну линию.
 #[test]
-fn oneLineFfiAnonymous() -> ()
+fn methodOneLine() -> ()
 {
-  let mut buffer: Vec<u8> =
-    b"[ffi] { lib.hello(4) }\n".to_vec();
-  let lines: Vec<Arc<RwLock<Line>>> = readTokensSimple(&mut buffer);
-  //println!("[one-line] total lines = {}", lines.len());
-  for (i, line) in lines.iter().enumerate()
-  {
-    let guard: RwLockReadGuard<Line> = line.read().unwrap();
-    let tokensStr: String = if let Some(token) = guard.tokens.as_ref()
-    {
-      token.iter()
-        .map(|tok| format!("{}", tok.getDataType().to_string()))
-        .collect::<Vec<_>>()
-        .join(",")
-    } else { "<None>".to_string() };
-    //println!("  line[{}] tokens=[{}] has_lines={}", i, tokensStr, guard.lines.is_some());
-  }
+  let mut buffer: Vec<u8> = b"[ffi] test() { lib.hello(4) }\n".to_vec();
+  let lines: Vec< Arc<RwLock<Line>> > = readTokensSimple(&mut buffer);
+  assert_eq!(lines.len(), 1);
+
+  let lineGuard: RwLockReadGuard<Line> = lines[0].read().unwrap();
+  let tokens: &Vec<Token> = lineGuard.tokens.as_ref().expect("Токены линии");
+  assert_eq!(tokens.len(), 3);
+
+  // Имя и пустые параметры.
+  assert_eq!(tokens[1].getDataType().to_string(), TokenType::Word.to_string());
+  assert_eq!(tokens[1].getData().toString().unwrap_or_default(), "test");
+  assert_eq!(tokens[2].getDataType().to_string(), TokenType::CircleBracketBegin.to_string());
+  assert_eq!(tokens[2].lines.as_ref().map(|l| l.len()), Some(0), "Параметров нет");
+
+  // Тело - вложение линии, не токен.
+  let inner: &Vec< Arc<RwLock<Line>> > = lineGuard.lines.as_ref().expect("Тело структуры");
+  assert_eq!(inner.len(), 1);
+  let innerGuard: RwLockReadGuard<Line> = inner[0].read().unwrap();
+  let innerTokens: &Vec<Token> = innerGuard.tokens.as_ref().expect("Токены тела");
+  assert_eq!(innerTokens.len(), 2, "Ссылка и вызов");
+  assert_eq!(innerTokens[0].getDataType().to_string(), TokenType::Link.to_string());
 }
 
-/// Диагностика: только `{ lib.hello(4) }` в одной строке (без `[ffi]`).
-/// Это базовая линия для сравнения.
+// =================================================================================================
+
+/// `[ffi] name() {...` и переносы линий.
 #[test]
-fn plainBlock() -> ()
+fn methodMultiline() -> ()
 {
   let mut buffer: Vec<u8> =
-    b"{ lib.hello(4) }\n".to_vec();
-  let lines: Vec<Arc<RwLock<Line>>> = readTokensSimple(&mut buffer);
-  //println!("[plain block] total lines = {}", lines.len());
-  for (i, line) in lines.iter().enumerate()
-  {
-    let guard: RwLockReadGuard<Line> = line.read().unwrap();
-    let tokensStr: String = if let Some(token) = guard.tokens.as_ref()
-    {
-      token.iter()
-        .map(|tok| format!("{}", tok.getDataType().to_string()))
-        .collect::<Vec<_>>()
-        .join(",")
-    } else { "<None>".to_string() };
-    //println!("  line[{}] tokens=[{}] has_lines={}", i, tokensStr, guard.lines.is_some());
-  }
+    b"[ffi] test() {\n  lib: Pointer = importNative(\"./x.so\")\n  lib.hello(4)\n}\n".to_vec();
+  let lines: Vec< Arc<RwLock<Line>> > = readTokensSimple(&mut buffer);
+  assert_eq!(lines.len(), 1, "Тег и тело - одна линия");
+
+  let lineGuard: RwLockReadGuard<Line> = lines[0].read().unwrap();
+  let tokens: &Vec<Token> = lineGuard.tokens.as_ref().expect("Токены линии");
+  assert_eq!(tokens.len(), 3, "тег, имя, параметры");
+
+  let inner: &Vec< Arc<RwLock<Line>> > = lineGuard.lines.as_ref().expect("Тело структуры");
+  assert_eq!(inner.len(), 2, "Две линии тела");
 }
 
 // =================================================================================================
